@@ -98,17 +98,16 @@ export async function reResolveMedia(items, library) {
                  }
              }
              const imgArray = [];
-             let idx = 0;
              for await (const entry of subDir.values()) {
                 if (entry.kind === 'file' && entry.name.match(/\.(jpg|jpeg|png|gif|webp)$/i)) {
-                   imgArray.push({ name: entry.name, fileHandle: entry, originalIndex: idx++ });
+                   imgArray.push({ name: entry.name, fileHandle: entry });
                 }
              }
              imgArray.sort((a,b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
              
              const resolvedImages = [];
              for (let j = 0; j < imgArray.length; j++) {
-                if (!item.selectedIndices || item.selectedIndices.includes(imgArray[j].originalIndex)) {
+                if (!item.selectedIndices || item.selectedIndices.includes(j)) {
                    const fileH = imgArray[j].fileHandle;
                    const file = await fileH.getFile();
                    const tempUrl = URL.createObjectURL(file);
@@ -155,7 +154,7 @@ export async function reResolveMedia(items, library) {
 
 export function getYoutubeEmbedUrl(url) {
   if (!url) return '';
-  const videoId = url.match(/(?:youtu\.be\/|youtube\.com\/(?:.*v=|\/embed\/))([^?&]+)/)?.[1];
+  const videoId = url.match(/(?:youtu\.be\/|(?:m\.)?youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([a-zA-Z0-9_-]{11})/)?.[1];
   if (!videoId) return url;
   
   const origin = window.location.origin.replace(/\/$/, ""); // Clean origin

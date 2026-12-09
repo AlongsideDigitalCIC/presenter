@@ -18,7 +18,7 @@ const CCLI_DISPLAY_MODES = [
     id: 'first_slide',
     name: 'First Slide Only',
     badge: 'Recommended',
-    desc: 'Displays legal copyright & license info only on the first slide when the song starts, keeping remaining worship slides clean and distraction-free.'
+    desc: 'Displays legal copyright & licence info only on the first slide when the song starts, keeping remaining worship slides clean and distraction-free.'
   },
   {
     id: 'last_slide',
@@ -290,6 +290,7 @@ export default function SettingsView({
      return d.toISOString().split('T')[0];
   });
   const [ccliToDate, setCcliToDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [ccliExportStatus, setCcliExportStatus] = useState(null); // { type: 'info' | 'success' | 'error', message: string } | null
 
   const [monitors, setMonitors] = useState([]);
   const [mainMonitor, setMainMonitor] = useState(null);
@@ -494,15 +495,47 @@ export default function SettingsView({
      } catch { /* ignore */ }
   };
 
+  useEffect(() => {
+    if (!onClose) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
   const handleExportCCLI = async () => {
-     const from = new Date(ccliFromDate);
-     const to = new Date(ccliToDate);
+     setCcliExportStatus(null);
+     const parseLocalDate = (str) => {
+       if (!str) return null;
+       const parts = str.split('-').map(Number);
+       if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+       return new Date(parts[0], parts[1] - 1, parts[2]);
+     };
+     const from = parseLocalDate(ccliFromDate);
+     const to = parseLocalDate(ccliToDate);
+     if (from && to && from.getTime() > to.getTime()) {
+         setCcliExportStatus({ type: 'error', message: 'The "From" date must be on or before the "To" date.' });
+         return;
+     }
      const records = await getSongHistory(from, to);
      if (records.length === 0) {
-         alert("No songs played in this date range.");
+         setCcliExportStatus({ type: 'info', message: 'No songs were logged as presented live in this date range.' });
          return;
      }
      exportHistoryCSV(records);
+     setCcliExportStatus({
+       type: 'success',
+       message: `Exported ${records.length} ${records.length === 1 ? 'song play' : 'song plays'} to CSV.`
+     });
+  };
+
+  const handleBaseUrlChange = (val) => {
+      setCustomBaseUrl(val);
+      import('idb-keyval').then(({ set }) => set('presenter_custom_base_url', val)).catch(() => {});
   };
 
   const handleSaveBaseUrl = async () => {
@@ -524,8 +557,26 @@ export default function SettingsView({
       }
   };
 
-  const handleCopy = (text, setter) => {
-    navigator.clipboard.writeText(text);
+  const handleCopy = async (text, setter) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+    } catch {
+      try {
+        const el = document.createElement('textarea');
+        el.value = text;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch { /* ignore */ }
+    }
     setter(true);
     setTimeout(() => setter(false), 2000);
   };
@@ -1570,7 +1621,7 @@ export default function SettingsView({
                     )}
                     {bgType === 'video' && bgVideoUrl && (
                       <div className="absolute inset-0 pointer-events-none">
-                        <video src={bgVideoUrl} autoPlay loop muted playsInline className="w-full h-full object-cover" />
+                        <video src={bgVideoUrl} autoPlay loop={bgVideoLoop} muted playsInline className="w-full h-full object-cover" />
                         {bgDim > 0 && <div className="absolute inset-0 bg-black" style={{ opacity: bgDim }} />}
                       </div>
                     )}
@@ -1715,7 +1766,7 @@ export default function SettingsView({
                         <input 
                            type="text" 
                            value={customBaseUrl} 
-                           onChange={(e) => setCustomBaseUrl(e.target.value)}
+                           onChange={(e) => handleBaseUrlChange(e.target.value)}
                            onBlur={handleSaveBaseUrl}
                            placeholder={defaultBase}
                            className="flex-1 bg-[#FAF6F0] border border-[#E4E1DA] rounded-lg px-4 py-3 text-sm text-[#1C355E] focus:outline-none focus:border-[#3D7B8C] transition-all font-medium"
@@ -1734,6 +1785,12 @@ export default function SettingsView({
                             <div className="flex items-center gap-2 mt-1">
                                <span className="text-xs font-mono text-[#526075] flex-1">http://{localIp}:5178/</span>
                                <button onClick={() => { setUrlPref('ip'); setCustomBaseUrl(''); import('idb-keyval').then(({set, del}) => { set('presenter_url_pref', 'ip'); del('presenter_custom_base_url'); }); }} className="px-2 py-1 text-[9px] bg-[#F0EBE1] text-[#1C355E] border border-[#E4E1DA] font-bold uppercase rounded-md hover:bg-[#E4E1DA]">Use IP</button>
+                            </div>
+                        )}
+                        {!localHostname && !localIp && (
+                            <div className="text-xs text-[#526075] leading-relaxed">
+                               <span className="font-mono text-[#1C355E]">{defaultBase}</span>
+                               <span className="block text-[10px] text-[#526075] mt-0.5">Automatic LAN IP &amp; hostname detection runs in the Presenter desktop app. Enter your computer&apos;s local IP above if accessing from other devices.</span>
                             </div>
                         )}
                     </div>
@@ -1839,7 +1896,7 @@ export default function SettingsView({
                         {[
                           { id: 'bottom', label: 'Lower-Third', sub: 'Bottom of Screen' },
                           { id: 'top', label: 'Top Banner', sub: 'Top of Screen' },
-                          { id: 'center', label: 'Center Screen', sub: 'Middle Overlay' }
+                          { id: 'center', label: 'Centre Screen', sub: 'Middle Overlay' }
                         ].map(pos => {
                           const normalizedPos = announcementSettings.position === 'floating' ? 'center' : (announcementSettings.position || 'bottom');
                           const isSel = normalizedPos === pos.id;
@@ -2082,7 +2139,7 @@ export default function SettingsView({
                               }`}
                             >
                               <div>
-                                <div className={`text-xs font-bold ${isCenterSel ? 'text-white' : 'text-[#1C355E]'}`}>Center Stage</div>
+                                <div className={`text-xs font-bold ${isCenterSel ? 'text-white' : 'text-[#1C355E]'}`}>Centre Stage</div>
                                 <div className={`text-[10px] ${isCenterSel ? 'text-white/75' : 'text-[#526075]'}`}>Large hero countdown in the middle of the screen</div>
                               </div>
                               <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${isCenterSel ? 'bg-[#3D7B8C] text-white' : 'bg-white text-[#3D7B8C] border border-[#E4E1DA]'}`}>
@@ -2285,7 +2342,7 @@ export default function SettingsView({
                                   >
                                     {isSel && <Check size={13} className="text-white" />}
                                   </div>
-                                  <span className="text-[9px] font-bold text-[#1C355E] truncate w-full text-center">{swatch.name.split(' ')[0]}</span>
+                                  <span className="text-[9px] font-bold text-[#1C355E] truncate w-full text-center">{swatch.name.split(' ').slice(-1)[0]}</span>
                                 </button>
                               );
                             })}
@@ -2572,7 +2629,7 @@ export default function SettingsView({
                                   : 'bg-[#FAF6F0] border-[#E4E1DA] text-[#1C355E] hover:bg-[#F0EBE1]'
                               }`}
                             >
-                              {mins} Minutes
+                              {mins === 1 ? '1 Minute' : `${mins} Minutes`}
                             </button>
                           );
                         })}
@@ -2635,24 +2692,24 @@ export default function SettingsView({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E4E1DA]">
                   <div>
                     <div className="text-xs font-bold text-[#3D7B8C] uppercase tracking-widest flex items-center gap-2">
-                      <ShieldCheck size={18} /> CCLI License & Projected Attribution
+                      <ShieldCheck size={18} /> CCLI Licence & Projected Attribution
                     </div>
                     <p className="text-xs text-[#526075] mt-1">
-                      Configure your church&apos;s CCLI copyright license and customise legal lyrics projection on screen.
+                      Configure your church&apos;s CCLI copyright licence and customise legal lyrics projection on screen.
                     </p>
                   </div>
                   <span className="text-[10px] font-bold text-[#526075] uppercase tracking-wider bg-[#FAF6F0] px-3 py-1.5 rounded-lg border border-[#E4E1DA] self-start sm:self-auto">
-                    CCLI Church Copyright License
+                    CCLI Church Copyright Licence
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                  {/* Left Column: License Number & Mode Selection */}
+                  {/* Left Column: Licence Number & Mode Selection */}
                   <div className="flex flex-col gap-6">
-                    {/* Church CCLI License # */}
+                    {/* Church CCLI Licence # */}
                     <div className="flex flex-col gap-2">
                       <label className="text-[10px] font-black text-[#1C355E] uppercase tracking-widest flex items-center justify-between">
-                        <span>Church CCLI License Number *</span>
+                        <span>Church CCLI Licence Number *</span>
                         <span className="text-[#526075] font-normal lowercase">(required on projected lyrics)</span>
                       </label>
                       <input 
@@ -2663,7 +2720,7 @@ export default function SettingsView({
                         className="w-full bg-[#FAF6F0] border border-[#E4E1DA] rounded-xl px-4 py-3 text-sm text-[#1C355E] focus:outline-none focus:border-[#3D7B8C] transition font-mono font-bold tracking-wider"
                       />
                       <p className="text-[10px] text-[#526075] leading-relaxed">
-                        Under CCLI Church Copyright License terms, this license number must be visible when projecting copyrighted worship lyrics.
+                        Under CCLI Church Copyright Licence terms, this licence number must be visible when projecting copyrighted worship lyrics.
                       </p>
                     </div>
 
@@ -2724,7 +2781,7 @@ export default function SettingsView({
                       <div className="grid grid-cols-3 gap-2">
                         {[
                           { id: 'bottom-left', label: 'Bottom Left (Standard)' },
-                          { id: 'bottom-center', label: 'Bottom Center' },
+                          { id: 'bottom-center', label: 'Bottom Centre' },
                           { id: 'bottom-right', label: 'Bottom Right' }
                         ].map((pos) => (
                           <button
@@ -2817,7 +2874,7 @@ export default function SettingsView({
                                 {ccliDisplayMode === 'off'
                                   ? 'CCLI Off'
                                   : shouldShowOnPreviewSlide
-                                  ? `CCLI Shown • ${ccliPosition === 'bottom-center' ? 'Bottom Center' : ccliPosition === 'bottom-right' ? 'Bottom Right' : 'Bottom Left'}`
+                                  ? `CCLI Shown • ${ccliPosition === 'bottom-center' ? 'Bottom Centre' : ccliPosition === 'bottom-right' ? 'Bottom Right' : 'Bottom Left'}`
                                   : `Clean Worship Slide (${CCLI_DISPLAY_MODES.find(m => m.id === ccliDisplayMode)?.name})`}
                               </span>
                             </div>
@@ -2847,7 +2904,7 @@ export default function SettingsView({
                                     10,000 Reasons (Bless The Lord) • J. Myrin, M. Redman
                                   </div>
                                   <div className="text-[9px] text-white/70 truncate">
-                                    © 2011 Thankyou Music | CCLI #6016351 | License #{ccliLicenseNumber || '1234567'}
+                                    © 2011 Thankyou Music | CCLI #6016351 | Licence #{ccliLicenseNumber || '1234567'}
                                   </div>
                                 </div>
                               ) : (
@@ -2866,7 +2923,7 @@ export default function SettingsView({
                       <Info size={18} className="text-[#3D7B8C] flex-shrink-0 mt-0.5" />
                       <div className="text-xs text-[#526075] leading-relaxed">
                         <span className="font-bold text-[#1C355E] block mb-0.5">CCLI Church Copyright Guidelines</span>
-                        CCLI terms require: Song Title, Author/Writer, Copyright Notice, Song CCLI Number, and your Church License Number. 
+                        CCLI terms require: Song Title, Author/Writer, Copyright Notice, Song CCLI Number, and your Church Licence Number. 
                         CCLI officially confirms that displaying this information on the <span className="font-bold text-[#1C355E]">First Slide Only</span> or <span className="font-bold text-[#1C355E]">Last Slide Only</span> satisfies all licensing requirements while keeping your worship slides clean.
                       </div>
                     </div>
@@ -2899,7 +2956,7 @@ export default function SettingsView({
                     <input 
                       type="date" 
                       value={ccliFromDate} 
-                      onChange={e => setCcliFromDate(e.target.value)} 
+                      onChange={e => { setCcliFromDate(e.target.value); setCcliExportStatus(null); }} 
                       className="w-full bg-[#FAF6F0] border border-[#E4E1DA] rounded-xl px-4 py-3 text-sm text-[#1C355E] focus:outline-none focus:border-[#3D7B8C] transition font-medium" 
                     />
                   </div>
@@ -2908,12 +2965,13 @@ export default function SettingsView({
                     <input 
                       type="date" 
                       value={ccliToDate} 
-                      onChange={e => setCcliToDate(e.target.value)} 
+                      onChange={e => { setCcliToDate(e.target.value); setCcliExportStatus(null); }} 
                       className="w-full bg-[#FAF6F0] border border-[#E4E1DA] rounded-xl px-4 py-3 text-sm text-[#1C355E] focus:outline-none focus:border-[#3D7B8C] transition font-medium" 
                     />
                   </div>
                   <div>
                     <button 
+                      type="button"
                       onClick={handleExportCCLI}
                       className="w-full bg-[#7A502A] hover:bg-[#654121] active:bg-[#52341A] text-white font-bold py-3.5 px-6 rounded-xl transition text-sm flex items-center justify-center gap-2.5 shadow-sm"
                     >
@@ -2921,6 +2979,22 @@ export default function SettingsView({
                     </button>
                   </div>
                 </div>
+
+                {ccliExportStatus && (
+                  <div
+                    role="status"
+                    className={`rounded-xl px-4 py-3 text-xs font-semibold flex items-center gap-2 border ${
+                      ccliExportStatus.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : ccliExportStatus.type === 'error'
+                        ? 'bg-red-50 text-red-700 border-red-200'
+                        : 'bg-[#FAF6F0] text-[#1C355E] border-[#E4E1DA]'
+                    }`}
+                  >
+                    {ccliExportStatus.type === 'success' ? <CheckCircle2 size={15} className="shrink-0" /> : <Info size={15} className="shrink-0 text-[#3D7B8C]" />}
+                    <span>{ccliExportStatus.message}</span>
+                  </div>
+                )}
 
                 <p className="text-[11px] text-[#526075] leading-relaxed">
                   The downloaded CSV file contains Date Played, Artist, Song Title, CCLI Song Number, and Copyright details.

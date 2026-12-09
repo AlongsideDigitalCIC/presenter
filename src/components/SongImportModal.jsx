@@ -22,7 +22,7 @@ import {
   SUPPORTED_SONG_IMPORT_ACCEPT
 } from '../utils/importers';
 
-const IMPORT_DOCS_URL = 'https://help.alongsidedigital.co.uk/presenter/importing-songs/';
+const IMPORT_DOCS_URL = 'https://help.alongsidedigital.co.uk/#/presenter/importing-songs';
 
 function base64ToUint8Array(b64) {
   const bin = atob(b64);
@@ -148,6 +148,19 @@ export default function SongImportModal({
         .catch(() => setDetectedApps([]));
     }
   }, [isOpen]);
+
+  // Allow Escape key to close the importer when not mid-write
+  useEffect(() => {
+    if (!isOpen || !onClose) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && status !== 'writing') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose, status]);
 
   const runParse = useCallback(
     async (inputsToParse, chordsFlag) => {
@@ -311,6 +324,7 @@ export default function SongImportModal({
     try {
       const summary = await writeImportedSongsToLibrary(toWrite, libraryHandle, {
         duplicateMode,
+        existingSongs,
         onProgress: p => {
           setProgressInfo({
             current: p.completed,
@@ -335,6 +349,7 @@ export default function SongImportModal({
 
   return (
     <div
+      data-modal-open="true"
       className="fixed inset-0 z-[110] bg-[#1C355E]/60 backdrop-blur-sm flex items-center justify-center p-4 md:p-6 animate-in fade-in duration-150"
       onDragEnter={e => {
         e.preventDefault();
@@ -498,6 +513,11 @@ export default function SongImportModal({
                   onClick={() => {
                     setRawInputs([]);
                     setParsedSongs([]);
+                    setSelectedUids(new Set());
+                    setPreviewUid(null);
+                    setSourceCounts({});
+                    setSearchFilter('');
+                    setWarnings([]);
                     setStatus('idle');
                     setImportSummary(null);
                   }}
@@ -651,6 +671,10 @@ export default function SongImportModal({
                     onClick={() => {
                       setRawInputs([]);
                       setParsedSongs([]);
+                      setSelectedUids(new Set());
+                      setPreviewUid(null);
+                      setSourceCounts({});
+                      setSearchFilter('');
                       setWarnings([]);
                       setStatus('idle');
                     }}

@@ -198,20 +198,31 @@ export function isChordOnlyLine(line) {
   return true;
 }
 
-const INLINE_CHORD_BRACKET_REGEX = /\[([A-G][#b♯♭]?(?:m|maj|min|dim|aug|sus|add|no|M|\+|-|°|ø|\d)*(?:\/[A-G][#b♯♭]?)?(?:\s+[A-G][#b♯♭]?[^\]]*)?)\]/g;
+const INLINE_CHORD_TOKEN = '(?:N\\.?C\\.?|\\|+|:?\\|:?|\\.+|\\/+|[A-G][#b♯♭]?(?:m|maj|min|dim|aug|sus|add|no|M|\\+|-|°|ø|\\d|\\([^)]*\\))*(?:\\/[A-G][#b♯♭]?)?(?:\\s+[A-G][#b♯♭]?[^\\]]*)?)';
+const INLINE_CHORD_BRACKET_REGEX = new RegExp(`\\[${INLINE_CHORD_TOKEN}\\]`, 'g');
+const CHORD_SPLIT_HYPHEN_BEFORE = new RegExp(`(\\p{L})\\s*-\\s*(?:\\[${INLINE_CHORD_TOKEN}\\]\\s*)+(?=\\p{L})`, 'gu');
+const CHORD_SPLIT_HYPHEN_AFTER = new RegExp(`(\\p{L})\\s*(?:\\[${INLINE_CHORD_TOKEN}\\]\\s*)+-\\s*(?:\\[${INLINE_CHORD_TOKEN}\\]\\s*)*(?=\\p{L})`, 'gu');
 
 /**
- * Strips inline ChordPro / VideoPsalm / OpenLP bracketed chords like "[G]Amazing [D/F#]grace"
+ * Strips inline ChordPro / SongSelect / VideoPsalm / OpenLP bracketed chords like
+ * "[G]Amazing [D/F#]grace", "[F(4)]ages", measure bars "[|]", and chord-split syllabic
+ * hyphens ("Ho [Gm7]- [F]ly" -> "Holy", "for - [Bb]ever" -> "forever")
  * while preserving structural tags or vocal cues like "[x2]" or "[All]".
  */
 export function stripInlineChords(line) {
   if (!line || typeof line !== 'string') return '';
   if (!line.includes('[')) return line;
 
-  return line
+  const cleaned = line
+    .replace(CHORD_SPLIT_HYPHEN_AFTER, '$1')
+    .replace(CHORD_SPLIT_HYPHEN_BEFORE, '$1')
     .replace(INLINE_CHORD_BRACKET_REGEX, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+
+  // Drop lines that were purely chord/measure symbols (e.g. "[|][Eb] [.] [.] [Gm][|]")
+  if (/^[|.:/\-\s]+$/.test(cleaned)) return '';
+  return cleaned;
 }
 
 /**

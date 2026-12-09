@@ -93,8 +93,7 @@ function sanitizeCsvCell(val) {
 export function exportHistoryCSV(records) {
     if (!records || records.length === 0) return;
     
-    let csvContent = "data:text/csv;charset=utf-8,";
-    csvContent += "Date Played,Artist,Song Title,CCLI Number,Copyright\n";
+    const rows = ["Date Played,Artist,Song Title,CCLI Number,Copyright"];
     
     records.forEach(record => {
         const dateStr = sanitizeCsvCell(new Date(record.date).toLocaleDateString());
@@ -103,14 +102,17 @@ export function exportHistoryCSV(records) {
         const ccli = sanitizeCsvCell(record.ccli);
         const copyright = sanitizeCsvCell(record.copyright);
         
-        csvContent += `${dateStr},${artist},${title},${ccli},${copyright}\n`;
+        rows.push(`${dateStr},${artist},${title},${ccli},${copyright}`);
     });
     
-    const encodedUri = encodeURI(csvContent);
+    // Use a UTF-8 BOM Blob so Excel displays © symbols cleanly and '#', '&', '%' never truncate the download
+    const blob = new Blob(['\uFEFF' + rows.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
+    link.setAttribute("href", url);
     link.setAttribute("download", `presenter_ccli_report_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

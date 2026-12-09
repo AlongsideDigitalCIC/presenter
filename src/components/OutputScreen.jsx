@@ -75,8 +75,8 @@ export function AutoFitLyrics({
       if (cleanCcli) parts.push(`CCLI Song # ${cleanCcli}`);
     }
     if (ccliSettings?.licenseNumber) {
-      const cleanLic = ccliSettings.licenseNumber.toString().replace(/^ccli\s*(?:license)?\s*#?\s*/i, '').trim();
-      if (cleanLic) parts.push(`CCLI License # ${cleanLic}`);
+      const cleanLic = ccliSettings.licenseNumber.toString().replace(/^ccli\s*(?:licen[cs]e)?\s*#?\s*/i, '').trim();
+      if (cleanLic) parts.push(`CCLI Licence # ${cleanLic}`);
     }
 
     if (parts.length === 0) return null;

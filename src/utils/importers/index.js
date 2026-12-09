@@ -344,6 +344,14 @@ async function parseSingleEntry(entry, options, warnings) {
   return [];
 }
 
+function normalizeSongLookupKey(value) {
+  return String(value || '')
+    .replace(/\.md$/i, '')
+    .replace(/[_\s-]+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 /**
  * Main entry point to parse any batch of dropped/selected files, folders, databases, or archives.
  *
@@ -366,6 +374,10 @@ export async function parseImportFiles(inputFiles, options = {}) {
         const clean = String(t).replace(/\.md$/i, '').trim().toLowerCase();
         existingLowerSet.add(clean);
         existingLowerSet.add(sanitizeSongFilename(clean).toLowerCase());
+        const normalized = normalizeSongLookupKey(clean);
+        if (normalized) existingLowerSet.add(normalized);
+        const normalizedSafe = normalizeSongLookupKey(sanitizeSongFilename(clean));
+        if (normalizedSafe) existingLowerSet.add(normalizedSafe);
       }
     }
   }
@@ -479,7 +491,9 @@ export async function parseImportFiles(inputFiles, options = {}) {
     const markdown = serializeSongToMarkdown(song);
     const isDuplicate =
       existingLowerSet.has(song.title.trim().toLowerCase()) ||
-      existingLowerSet.has(safeBase.toLowerCase());
+      existingLowerSet.has(safeBase.toLowerCase()) ||
+      existingLowerSet.has(normalizeSongLookupKey(song.title)) ||
+      existingLowerSet.has(normalizeSongLookupKey(safeBase));
 
     const fmt = song.sourceFormat || 'Imported';
     sourceCounts[fmt] = (sourceCounts[fmt] || 0) + 1;
@@ -517,16 +531,38 @@ export async function writeImportedSongsToLibrary(songsToWrite, libraryHandle, o
   }
 
   const duplicateMode = options.duplicateMode || 'skip';
+  const existingSongs = Array.isArray(options.existingSongs) ? options.existingSongs : [];
   const onProgress = options.onProgress || null;
 
   const songsDir = await libraryHandle.getDirectoryHandle('Songs', { create: true });
 
-  // Build exact case-insensitive map of existing .md files currently in Songs/
+  // Build exact and normalized maps of existing .md files currently in Songs/
+  // so filenames using underscores or hyphens (e.g. Amazing_Grace.md) match
+  // space-separated titles (e.g. "Amazing Grace") across skip, overwrite, and rename modes.
   const existingFileMap = new Map(); // lowerFilename -> actualFilename
+  const existingNormalizedMap = new Map(); // normalizedKey -> actualFilename
   if (typeof songsDir.values === 'function') {
     for await (const entry of songsDir.values()) {
       if (entry.kind === 'file' && entry.name.toLowerCase().endsWith('.md')) {
         existingFileMap.set(entry.name.toLowerCase(), entry.name);
+        const normKey = normalizeSongLookupKey(entry.name);
+        if (normKey && !existingNormalizedMap.has(normKey)) {
+          existingNormalizedMap.set(normKey, entry.name);
+        }
+      }
+    }
+  }
+
+  for (const item of existingSongs) {
+    const rawId = item?.filename || item?.id;
+    const candidateFile = rawId
+      ? (String(rawId).toLowerCase().endsWith('.md') ? String(rawId) : `${rawId}.md`)
+      : null;
+    const diskFilename = candidateFile ? existingFileMap.get(candidateFile.toLowerCase()) : null;
+    if (diskFilename && item?.title) {
+      const titleKey = normalizeSongLookupKey(item.title);
+      if (titleKey && !existingNormalizedMap.has(titleKey)) {
+        existingNormalizedMap.set(titleKey, diskFilename);
       }
     }
   }
@@ -543,7 +579,12 @@ export async function writeImportedSongsToLibrary(songsToWrite, libraryHandle, o
     const baseName = song.safeBaseName || sanitizeSongFilename(song.title);
     let targetFilename = `${baseName}.md`;
     let markdownToWrite = song.markdown || serializeSongToMarkdown(song);
-    const existsAlready = existingFileMap.has(targetFilename.toLowerCase());
+    const matchedExistingFilename =
+      existingFileMap.get(targetFilename.toLowerCase()) ||
+      existingNormalizedMap.get(normalizeSongLookupKey(baseName)) ||
+      existingNormalizedMap.get(normalizeSongLookupKey(song.title)) ||
+      null;
+    const existsAlready = Boolean(matchedExistingFilename);
 
     if (onProgress && (i % 5 === 0 || i === total - 1)) {
       onProgress({
@@ -561,11 +602,14 @@ export async function writeImportedSongsToLibrary(songsToWrite, libraryHandle, o
         skippedCount++;
         continue;
       } else if (duplicateMode === 'overwrite') {
-        // Use exact casing of existing file if present
-        targetFilename = existingFileMap.get(targetFilename.toLowerCase()) || targetFilename;
+        // Overwrite the exact existing file on disk (e.g. Amazing_Grace.md) instead of creating a duplicate
+        targetFilename = matchedExistingFilename || targetFilename;
       } else if (duplicateMode === 'rename') {
         let suffix = 2;
-        while (existingFileMap.has(`${baseName} (${suffix}).md`.toLowerCase())) {
+        while (
+          existingFileMap.has(`${baseName} (${suffix}).md`.toLowerCase()) ||
+          existingNormalizedMap.has(normalizeSongLookupKey(`${baseName} (${suffix})`))
+        ) {
           suffix++;
         }
         const renamedTitle = `${song.title} (${suffix})`;
@@ -584,6 +628,10 @@ export async function writeImportedSongsToLibrary(songsToWrite, libraryHandle, o
       await writable.close();
 
       existingFileMap.set(targetFilename.toLowerCase(), targetFilename);
+      const writtenNormKey = normalizeSongLookupKey(targetFilename);
+      if (writtenNormKey) {
+        existingNormalizedMap.set(writtenNormKey, targetFilename);
+      }
       if (existsAlready && duplicateMode === 'overwrite') {
         overwrittenCount++;
       } else {

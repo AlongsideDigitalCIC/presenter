@@ -41,6 +41,11 @@ export default function Sidebar({
                        activeTab;
 
   const [localQuery, setLocalQuery] = useState('');
+  const [prevEffectiveTab, setPrevEffectiveTab] = useState(effectiveTab);
+  if (prevEffectiveTab !== effectiveTab) {
+    setPrevEffectiveTab(effectiveTab);
+    setLocalQuery('');
+  }
   const [bibleToDelete, setBibleToDelete] = useState(null);
   const [songToDelete, setSongToDelete] = useState(null);
   const [fileToDelete, setFileToDelete] = useState(null);
@@ -48,6 +53,47 @@ export default function Sidebar({
   const [videoTitle, setVideoTitle] = useState('');
   const [isFetchingTitle, setIsFetchingTitle] = useState(false);
   const [isLoadingMedia, setIsLoadingMedia] = useState(false);
+  const [mediaLoadLabel, setMediaLoadLabel] = useState('Processing Media...');
+  const imageImportInputRef = useRef(null);
+
+  const handleImportImagesOrDecks = async (e) => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!libraryHandle || picked.length === 0) return;
+
+    setIsLoadingMedia(true);
+    try {
+      const imagesDir = await libraryHandle.getDirectoryHandle('Images', { create: true });
+      for (const file of picked) {
+        const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+        if (ext === 'pptx') {
+          setMediaLoadLabel(`Extracting ${file.name}...`);
+          try {
+            const { extractPptxToLibrary } = await import('../utils/pptxConverter');
+            await extractPptxToLibrary(file, libraryHandle, (msg) => setMediaLoadLabel(msg));
+          } catch (err) {
+            console.error('PPTX extraction failed, saving raw file:', err);
+            const fh = await imagesDir.getFileHandle(file.name, { create: true });
+            const w = await fh.createWritable();
+            await w.write(file);
+            await w.close();
+          }
+        } else {
+          setMediaLoadLabel(`Importing ${file.name}...`);
+          const fh = await imagesDir.getFileHandle(file.name, { create: true });
+          const w = await fh.createWritable();
+          await w.write(file);
+          await w.close();
+        }
+      }
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      console.error('Failed to import image/presentation files:', err);
+    } finally {
+      setMediaLoadLabel('Processing Media...');
+      setIsLoadingMedia(false);
+    }
+  };
 
   // Liturgy state
   const [liturgyFiles, setLiturgyFiles] = useState([]);
@@ -90,7 +136,7 @@ export default function Sidebar({
 
     let url = videoUrl.trim();
     if (!/^https?:\/\//i.test(url)) {
-      if (/^(?:www\.)?(?:youtube\.com|youtu\.be|vimeo\.com)/i.test(url)) {
+      if (/^(?:(?:www|m)\.)?(?:youtube\.com|youtu\.be|vimeo\.com)/i.test(url)) {
         url = `https://${url}`;
       } else {
         alert('Please enter a valid video URL starting with https:// or http://');
@@ -103,18 +149,21 @@ export default function Sidebar({
     let isYouTube = false;
     let isVimeo = false;
 
-    // Detect YouTube
-    const ytMatch = url.match(/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+    // Detect YouTube (watch, youtu.be, embed, shorts, live, mobile)
+    const ytMatch = url.match(/(?:https?:\/\/)?(?:(?:www|m)\.)?(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
     if (ytMatch) {
        url = `https://www.youtube.com/embed/${ytMatch[1]}?rel=0`;
        isYouTube = true;
        if (!videoTitle.trim()) title = "YouTube Video";
     }
 
-    // Detect Vimeo
-    const vimeoMatch = url.match(/(?:https?:\/\/)?(?:www\.)?(?:vimeo\.com\/|player\.vimeo\.com\/video\/)(\d+)/);
+    // Detect Vimeo (standard, player, channels/groups/showcase, optional unlisted privacy hash)
+    const vimeoMatch = url.match(/(?:https?:\/\/)?(?:www\.)?(?:player\.vimeo\.com\/video\/|vimeo\.com\/(?:(?:channels\/[^/]+|groups\/[^/]+\/videos|album\/\d+\/video|showcase\/\d+\/video)\/)?)(\d+)(?:\/([a-f0-9]+))?/i);
     if (vimeoMatch) {
-       url = `https://player.vimeo.com/video/${vimeoMatch[1]}`;
+       const vimeoHash = vimeoMatch[2] || (() => {
+         try { return new URL(url).searchParams.get('h'); } catch { return null; }
+       })();
+       url = `https://player.vimeo.com/video/${vimeoMatch[1]}${vimeoHash ? `?h=${vimeoHash}` : ''}`;
        isVimeo = true;
        if (!videoTitle.trim()) title = "Vimeo Video";
     }
@@ -428,7 +477,16 @@ export default function Sidebar({
           </button>
         </div>
 
-
+        <div className="relative">
+          <input
+            type="text"
+            placeholder="Filter Liturgy..."
+            value={localQuery}
+            onChange={(e) => setLocalQuery(e.target.value)}
+            className="w-full bg-white border border-[#E4E1DA] rounded-xl text-sm font-medium text-[#1C355E] placeholder:text-[#526075]/70 pl-10 pr-3 py-2.5 outline-none focus:border-[#3D7B8C] transition-colors"
+          />
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#526075]" />
+        </div>
 
         <div className="flex-1 overflow-y-auto custom-scrollbar space-y-2 border-t border-[#E4E1DA] pt-3 px-1">
           {liturgyFiles.length === 0 && (
@@ -619,6 +677,11 @@ export default function Sidebar({
                         )}
                     </div>
                 )}
+                {localQuery.trim() && (searchState.results || []).length === 0 && (
+                    <div className="text-sm font-medium text-[#526075] italic text-center bg-white rounded-2xl border border-[#E4E1DA] border-dashed mt-2 p-6">
+                        No matching songs found.
+                    </div>
+                )}
                 {(localQuery.trim() ? searchState.results : (searchState.allItems || [])).map(res => {
                     const isInService = checkInService(res.id) || checkInService(res.title);
                     const isSelected = selectedItem?.id === res.id;
@@ -670,10 +733,41 @@ export default function Sidebar({
       }
   };
 
+  const singularTabLabel =
+    effectiveTab === 'Music'
+      ? 'Audio Track'
+      : effectiveTab === 'Videos'
+      ? 'Video'
+      : effectiveTab === 'Images'
+      ? 'Image'
+      : effectiveTab.replace(/s$/i, '');
+
   return (
     <div className="flex flex-col h-full gap-4 pt-2 w-full">
-      <div className="text-xs font-bold text-[#526075] uppercase tracking-widest flex items-center gap-2">
-         {getIcon()} {effectiveTab} Library
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-bold text-[#526075] uppercase tracking-widest flex items-center gap-2">
+           {getIcon()} {effectiveTab} Library
+        </div>
+        {effectiveTab === 'Images' && (
+          <>
+            <input
+              ref={imageImportInputRef}
+              type="file"
+              multiple
+              accept=".jpg,.jpeg,.png,.gif,.webp,.pdf,.pptx"
+              onChange={handleImportImagesOrDecks}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => imageImportInputRef.current?.click()}
+              title="Import Images, PDF, or PowerPoint (.pptx)"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#7A502A] hover:bg-[#654121] text-white rounded-lg text-[10px] font-bold uppercase tracking-wider shadow-sm transition-colors cursor-pointer"
+            >
+              <Upload size={12} /> Import
+            </button>
+          </>
+        )}
       </div>
       
       <div className="relative">
@@ -739,7 +833,7 @@ export default function Sidebar({
           {isLoadingMedia && (
             <div className="absolute inset-0 bg-white/85 backdrop-blur-sm z-10 flex flex-col items-center justify-center rounded-xl">
                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#3D7B8C] mb-3"></div>
-               <div className="text-xs font-bold text-[#3D7B8C] tracking-widest uppercase">Processing Media...</div>
+               <div className="text-xs font-bold text-[#3D7B8C] tracking-widest uppercase text-center px-4">{mediaLoadLabel}</div>
             </div>
           )}
           {folderFiles
@@ -758,6 +852,8 @@ export default function Sidebar({
                         <Layers size={16} className={isSelected ? 'text-[#77A0A8] flex-shrink-0' : 'text-[#3D7B8C] flex-shrink-0'} />
                       ) : file.name.toLowerCase().endsWith('.pptx') ? (
                         <Presentation size={16} className={isSelected ? 'text-[#77A0A8] flex-shrink-0' : 'text-[#3D7B8C] flex-shrink-0'} />
+                      ) : /.(jpg|jpeg|png|gif|webp)$/i.test(file.name) ? (
+                        <ImgIcon size={16} className={isSelected ? 'text-[#77A0A8] flex-shrink-0' : 'text-[#3D7B8C] flex-shrink-0'} />
                       ) : (
                         <FileText size={16} className={isSelected ? 'text-white/80 flex-shrink-0' : 'text-[#526075] flex-shrink-0'} />
                       )}
@@ -768,7 +864,7 @@ export default function Sidebar({
                        <div 
                           onClick={(e) => handleDeleteGenericFile(e, file)}
                           className={`p-1.5 rounded-lg transition-colors ${isSelected ? 'text-white/70 hover:bg-white/15 hover:text-white' : 'text-[#526075] hover:bg-rose-50 hover:text-[#B91C1C]'}`}
-                          title={`Delete ${effectiveTab.slice(0, -1)}`}
+                          title={file.isDirectory && effectiveTab === 'Images' ? 'Delete Slide Deck' : `Delete ${singularTabLabel}`}
                        >
                           <Trash2 size={14} />
                        </div>
@@ -786,11 +882,11 @@ export default function Sidebar({
 
       <ConfirmModal 
           isOpen={!!fileToDelete}
-          title={`Delete ${effectiveTab.slice(0, -1)}?`}
+          title={fileToDelete?.isDirectory && effectiveTab === 'Images' ? 'Delete Slide Deck?' : `Delete ${singularTabLabel}?`}
           message={`Are you sure you want to permanently delete "${fileToDelete?.name}" from your ${effectiveTab} library?`}
           onConfirm={confirmDeleteGenericFile}
           onCancel={() => setFileToDelete(null)}
-          confirmText="Delete File"
+          confirmText={fileToDelete?.isDirectory ? 'Delete Deck' : 'Delete File'}
       />
     </div>
   );

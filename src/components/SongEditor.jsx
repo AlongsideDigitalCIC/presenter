@@ -1,7 +1,10 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { Sparkles, Search, Plus, Trash2 } from 'lucide-react';
+import { Sparkles, Search, Plus, Trash2, HelpCircle } from 'lucide-react';
+import { openExternalUrl } from '../utils/env';
 import { parseImportFiles, SUPPORTED_SONG_IMPORT_ACCEPT } from '../utils/importers';
 import { sanitizeSongFilename } from '../utils/importers/sectionNormalizer';
+
+const SONGSELECT_DOCS_URL = 'https://help.alongsidedigital.co.uk/#/presenter/ccli-songs';
 
 const SHORTCUT_LABELS = [
   ...Array.from({ length: 10 }, (_, i) => ({ key: `v${i + 1}`, label: `Verse ${i + 1}`, replace: `[Verse ${i + 1}]\n` })),
@@ -83,19 +86,15 @@ export default function SongEditor({ libraryHandle, onSaved, onRefresh, initialD
         const ccliMatch = line.match(/(?:CCLI Song #|CCLI #)\s*(\d+)/i);
         if (ccliMatch) { 
             autoCcli = ccliMatch[1]; 
-            // If the last added lyric line is short and looks like an artist, and we don't have an artist yet
-            if (!autoArtist && cleanedLyrics.length > 0) {
-                let lastIdx = cleanedLyrics.length - 1;
-                while (lastIdx >= 0 && cleanedLyrics[lastIdx] === "") {
-                    lastIdx--;
-                }
-                if (lastIdx >= 0) {
-                    const possibleArtist = cleanedLyrics[lastIdx];
-                    if (possibleArtist !== autoTitle && possibleArtist.length < 100 && !possibleArtist.startsWith('[')) {
-                        autoArtist = possibleArtist;
-                        // remove the artist and any trailing empty lines we just skipped
-                        cleanedLyrics.splice(lastIdx);
-                    }
+            // In SongSelect Copy/TXT output, the authors line sits immediately above "CCLI Song #..."
+            // as a standalone 1-line block right after a blank line (never jump over a blank line into lyrics!).
+            if (!autoArtist && cleanedLyrics.length > 0 && cleanedLyrics[cleanedLyrics.length - 1] !== "") {
+                const lastIdx = cleanedLyrics.length - 1;
+                const prevIsBlank = lastIdx === 0 || cleanedLyrics[lastIdx - 1] === "";
+                const possibleArtist = cleanedLyrics[lastIdx];
+                if (prevIsBlank && possibleArtist !== autoTitle && possibleArtist.length < 180 && !possibleArtist.startsWith('[')) {
+                    autoArtist = possibleArtist;
+                    cleanedLyrics.splice(lastIdx);
                 }
             }
             continue; 
@@ -145,7 +144,7 @@ export default function SongEditor({ libraryHandle, onSaved, onRefresh, initialD
         }
 
         // Filter repetitive metadata
-        const isNoise = line.match(/^(CCLI|©|\(c\)|Public Domain|Words|Music|For use solely|Song #|All rights reserved|www\.ccli\.com)/i);
+        const isNoise = line.match(/^(CCLI|©|\(c\)|Public Domain|Words|Music|For use solely|Note:\s*Reproduction|Song #|All rights reserved|www\.ccli\.com)/i);
         if (!isNoise) cleanedLyrics.push(line);
     }
 
@@ -314,7 +313,10 @@ export default function SongEditor({ libraryHandle, onSaved, onRefresh, initialD
     try {
       const songsFolder = await libraryHandle.getDirectoryHandle('Songs', { create: true });
       const safeTitle = sanitizeSongFilename(title);
-      const filename = initialData?.id?.endsWith('.md') ? initialData.id : `${safeTitle}.md`;
+      const existingFilename =
+        initialData?.filename ||
+        (typeof initialData?.id === 'string' && initialData.id.endsWith('.md') ? initialData.id : null);
+      const filename = existingFilename || `${safeTitle}.md`;
       
       const fileHandle = await songsFolder.getFileHandle(filename, { create: true });
       const writable = await fileHandle.createWritable();
@@ -366,7 +368,17 @@ export default function SongEditor({ libraryHandle, onSaved, onRefresh, initialD
              title="Import from Clipboard"
            >
              <Sparkles size={14} className="group-hover:animate-pulse" />
-             Import Song Select
+             SongSelect Import
+           </button>
+
+           <button
+             type="button"
+             onClick={() => openExternalUrl(SONGSELECT_DOCS_URL)}
+             className="p-2 bg-white text-[#526075] hover:text-[#1C355E] hover:bg-[#F0EBE1] border border-[#E4E1DA] rounded-xl transition-colors shadow-sm cursor-pointer flex items-center justify-center"
+             title="View step-by-step guide: Adding a song from CCLI SongSelect"
+             aria-label="How to import a song from CCLI SongSelect"
+           >
+             <HelpCircle size={15} className="text-[#3D7B8C]" />
            </button>
          </div>
        </div>

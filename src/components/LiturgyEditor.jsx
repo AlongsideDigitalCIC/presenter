@@ -250,6 +250,60 @@ export default function LiturgyEditor({
     });
   }, []);
 
+  const applyAlignment = useCallback((align) => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    const start = ta.selectionStart;
+    const text = ta.value;
+    const beforeCursor = text.slice(0, start);
+    const tagRegex = /^\[\/\s*(speaker|response|candidate|group)\s*(?::\s*(?:left|center|right)\s*)?\]\s*$/gmi;
+    let lastMatch = null;
+    let m;
+    while ((m = tagRegex.exec(beforeCursor)) !== null) {
+      lastMatch = m;
+    }
+
+    // Also check if the cursor is currently sitting on a tag line
+    const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+    const lineEndIdx = text.indexOf('\n', start);
+    const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
+    const currentLine = text.slice(lineStart, lineEnd);
+    const currentLineMatch = currentLine.match(/^\[\/\s*(speaker|response|candidate|group)\s*(?::\s*(?:left|center|right)\s*)?\]\s*$/i);
+
+    if (currentLineMatch) {
+      const role = currentLineMatch[1].toLowerCase();
+      const replacement = `[/${role}:${align}]`;
+      const newVal = text.slice(0, lineStart) + replacement + text.slice(lineEnd);
+      setBody(newVal);
+      setIsDirty(true);
+      requestAnimationFrame(() => {
+        ta.focus();
+        const pos = lineStart + replacement.length;
+        ta.setSelectionRange(pos, pos);
+      });
+      return;
+    }
+
+    if (lastMatch) {
+      const role = lastMatch[1].toLowerCase();
+      const replacement = `[/${role}:${align}]`;
+      const matchStart = lastMatch.index;
+      const matchEnd = matchStart + lastMatch[0].length;
+      const delta = replacement.length - lastMatch[0].length;
+      const newVal = text.slice(0, matchStart) + replacement + text.slice(matchEnd);
+      setBody(newVal);
+      setIsDirty(true);
+      requestAnimationFrame(() => {
+        ta.focus();
+        const pos = Math.max(0, start + delta);
+        ta.setSelectionRange(pos, pos);
+      });
+      return;
+    }
+
+    insertLineTag(`[/speaker:${align}]`);
+  }, [insertLineTag]);
+
   // ── Save ─────────────────────────────────────────────────────────────────
   const handleSave = async () => {
     if (!libraryHandle) return;
@@ -403,13 +457,13 @@ export default function LiturgyEditor({
 
           {/* Alignment */}
           <div className="flex items-center gap-1 pr-4 border-r border-[#E4E1DA]">
-            <ToolbarBtn onClick={() => insertLineTag('[/speaker:left]')} title="Align Left">
+            <ToolbarBtn onClick={() => applyAlignment('left')} title="Align Current Block Left">
               <AlignLeft size={14} />
             </ToolbarBtn>
-            <ToolbarBtn onClick={() => insertLineTag('[/speaker:center]')} title="Align Center">
+            <ToolbarBtn onClick={() => applyAlignment('center')} title="Align Current Block Centre">
               <AlignCenter size={14} />
             </ToolbarBtn>
-            <ToolbarBtn onClick={() => insertLineTag('[/speaker:right]')} title="Align Right">
+            <ToolbarBtn onClick={() => applyAlignment('right')} title="Align Current Block Right">
               <AlignRight size={14} />
             </ToolbarBtn>
           </div>

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "presenter",
-  "version": "1.0.6",
+  "version": "27.1.0",
   "identifier": "com.alongsidedigital.presenter",
   "build": {
     "frontendDist": "../dist",

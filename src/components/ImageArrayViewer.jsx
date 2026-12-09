@@ -1,6 +1,6 @@
-import { CheckCircle, Circle, Plus, Minus } from 'lucide-react';
+import { CheckCircle, Circle, Plus, Minus, Check } from 'lucide-react';
 
-export default function ImageArrayViewer({ images, currentIndex, onSelectIndex, item, isServiceItem, onAddSelectedToService, onRemoveSelectedFromService, selectedIndices, onToggleSelection }) {
+export default function ImageArrayViewer({ images, currentIndex, onSelectIndex, item, isServiceItem, showAddedFeedback, onAddSelectedToService, onRemoveSelectedFromService, selectedIndices, onToggleSelection }) {
   if (!images || images.length === 0) {
     return (
       <div className="w-full h-full flex flex-col items-center justify-center bg-[#FAF6F0] border border-[#E4E1DA] rounded-2xl">
@@ -28,10 +28,14 @@ export default function ImageArrayViewer({ images, currentIndex, onSelectIndex, 
             ) : (
               <button
                 onClick={onAddSelectedToService}
-                className="flex items-center justify-center h-10 gap-2 px-6 py-2 bg-[#7A502A] hover:bg-[#654121] text-white rounded-xl transition-colors font-bold text-xs uppercase tracking-widest shadow-sm cursor-pointer"
+                className={`flex items-center justify-center h-10 gap-2 px-6 py-2 ${showAddedFeedback ? 'bg-emerald-700 hover:bg-emerald-800' : 'bg-[#7A502A] hover:bg-[#654121]'} text-white rounded-xl transition-colors font-bold text-xs uppercase tracking-widest shadow-sm cursor-pointer`}
               >
-                <Plus size={16} strokeWidth={3} />
-                {selectedIndices?.size > 0 ? `Add Selected (${selectedIndices.size})` : 'Add To Service'}
+                {showAddedFeedback ? <Check size={16} strokeWidth={3} /> : <Plus size={16} strokeWidth={3} />}
+                {showAddedFeedback
+                  ? 'Added to Service'
+                  : selectedIndices?.size > 0
+                  ? `Add Selected (${selectedIndices.size})`
+                  : 'Add To Service'}
               </button>
             )}
           </div>
@@ -40,7 +44,7 @@ export default function ImageArrayViewer({ images, currentIndex, onSelectIndex, 
         <div className="flex flex-col">
           <h2 className="text-3xl font-extrabold text-[#1C355E] tracking-tight">{title}</h2>
           <div className="text-sm font-bold text-[#526075] mt-2 uppercase tracking-widest leading-none">
-            {images.length} Image{images.length !== 1 ? 's' : ''}
+            {images.length} {item?.type === 'slide_deck' ? (images.length !== 1 ? 'Slides' : 'Slide') : (images.length !== 1 ? 'Images' : 'Image')}
           </div>
         </div>
       </div>
@@ -66,7 +70,8 @@ export default function ImageArrayViewer({ images, currentIndex, onSelectIndex, 
                   {/* Selection Indicator */}
                   <div 
                     onClick={(e) => { e.stopPropagation(); onToggleSelection && onToggleSelection(i); }}
-                    className={`absolute top-3.5 right-3.5 w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 ${
+                    title={selectedIndices?.has(i) ? 'Deselect slide' : 'Select slide'}
+                    className={`absolute top-3.5 right-3.5 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 ${
                       selectedIndices?.has(i) 
                         ? 'bg-[#3D7B8C] text-white shadow-sm' 
                         : 'bg-white/85 text-[#526075] hover:bg-white hover:text-[#1C355E] border border-[#E4E1DA] opacity-0 group-hover:opacity-100'
@@ -81,7 +86,11 @@ export default function ImageArrayViewer({ images, currentIndex, onSelectIndex, 
                   <div className={`text-[10px] font-bold uppercase tracking-[0.25em] transition-colors ${
                     isActiveCard ? 'text-[#3D7B8C]' : 'text-[#526075]'
                   }`}>
-                    › IMAGE
+                    {item?.extension === 'pdf' || item?.filename?.toLowerCase().endsWith('.pdf')
+                      ? '› PDF PAGE'
+                      : item?.type === 'slide_deck'
+                      ? '› SLIDE DECK'
+                      : '› IMAGE'}
                   </div>
                   <div className={`text-[10px] font-bold ${
                     isActiveCard ? 'text-[#1C355E]' : 'text-[#526075]'

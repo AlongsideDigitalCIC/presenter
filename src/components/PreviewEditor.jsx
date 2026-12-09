@@ -3,6 +3,7 @@ import {
   Edit2, GripVertical, X, RotateCcw, Check, Sparkles, AlertCircle, ArrowLeft, ArrowRight 
 } from 'lucide-react';
 import { useEffect, useRef, useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { generateSlidesForChapter } from '../services/bibleService';
 import { getFontFamilyCss } from '../utils/fonts';
 import { AutoFitLyrics, AutoFitLiturgy } from './OutputScreen';
@@ -68,6 +69,7 @@ export default function PreviewEditor({
   }, [activeIndex]);
 
   const isSong = item?.type === 'song';
+  const masterFilename = item?.filename || (typeof item?.id === 'string' && item.id.endsWith('.md') ? item.id : null);
 
   // Ensure rawText is always available (reconstructing from slides if ever missing)
   const effectiveRawText = useMemo(() => {
@@ -230,10 +232,10 @@ export default function PreviewEditor({
     let updatedRawText = effectiveRawText;
     const isCurrentlyLive = Boolean(isLive && liveItem?.id === item.id && liveSlideIndex === slideIdx);
 
-    if (saveToMaster && isSong && item.filename && effectiveRawText) {
+    if (saveToMaster && isSong && masterFilename && effectiveRawText) {
       updatedRawText = patchSlideInRawText(effectiveRawText, oldSlide.content, newLines, oldSlide.type);
       if (onSaveMasterSongText) {
-        await onSaveMasterSongText(item.filename, updatedRawText);
+        await onSaveMasterSongText(masterFilename, updatedRawText);
       }
       // Re-parse with updated rawText so repeated sections (like choruses) stay in sync
       const reParsed = parseSongMarkdown(updatedRawText, linesPerSlide, currentArrangement);
@@ -255,7 +257,7 @@ export default function PreviewEditor({
     setToastMessage(
       isCurrentlyLive
         ? 'Live slide updated seamlessly on screen'
-        : saveToMaster && item.filename
+        : saveToMaster && masterFilename
         ? 'Slide updated & saved to master song in library'
         : 'Slide updated for this service'
     );
@@ -568,8 +570,8 @@ export default function PreviewEditor({
       </div>
 
       {/* Feature A: Quick-Fix Slide Modal */}
-      {quickEditSlide !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
+      {quickEditSlide !== null && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#1C355E]/40 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-white border border-[#E4E1DA] rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col animate-in zoom-in-95 duration-150">
             {/* Modal Header */}
             <div className="px-5 py-4 bg-[#FAF6F0] border-b border-[#E4E1DA] flex items-center justify-between">
@@ -636,7 +638,7 @@ export default function PreviewEditor({
               </div>
 
               {/* Master Song Update Checkbox */}
-              {isSong && item.filename && (
+              {isSong && masterFilename && (
                 <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#FAF6F0] border border-[#E4E1DA] cursor-pointer hover:bg-[#F0EBE1] transition">
                   <input
                     type="checkbox"
@@ -649,7 +651,7 @@ export default function PreviewEditor({
                       Also save fix to master song in library
                     </span>
                     <span className="text-[10px] text-[#526075]">
-                      Permanently fixes this spelling error in <span className="font-mono font-bold">{item.filename}</span> for all future services.
+                      Permanently fixes this spelling error in <span className="font-mono font-bold">{masterFilename}</span> for all future services.
                     </span>
                   </div>
                 </label>
@@ -680,13 +682,14 @@ export default function PreviewEditor({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Feature B: Song Flow Arrangement Modal */}
-      {isArrangementModalOpen && isSong && (
+      {isArrangementModalOpen && isSong && typeof document !== 'undefined' && createPortal(
         <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#1C355E]/40 backdrop-blur-sm animate-in fade-in duration-150"
           onClick={() => setIsArrangementModalOpen(false)}
         >
           <div 
@@ -847,7 +850,8 @@ export default function PreviewEditor({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

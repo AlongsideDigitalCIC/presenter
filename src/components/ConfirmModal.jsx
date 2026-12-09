@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { AlertTriangle, X } from 'lucide-react';
 
 export default function ConfirmModal({ 
@@ -10,9 +11,9 @@ export default function ConfirmModal({
   cancelText = 'Cancel',
   variant = 'danger' 
 }) {
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 animate-in fade-in duration-200">
       {/* Backdrop */}
       <div 
@@ -69,6 +70,7 @@ export default function ConfirmModal({
           <X size={20} />
         </button>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

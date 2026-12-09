@@ -1562,8 +1562,20 @@ function App() {
   // Core Keyboard Navigator
   useEffect(() => {
     const handleKeyDown = (e) => {
-      const tag = document.activeElement.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (
+        isSettingsOpen ||
+        isSongImportOpen ||
+        showClearConfirm ||
+        showOfflineConfirm ||
+        document.querySelector('[data-modal-open="true"]')
+      ) {
+        return;
+      }
+
+      const activeEl = document.activeElement;
+      const tag = activeEl?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl?.isContentEditable) return;
+      if (tag === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return;
 
       if (!selectedItem) return;
       
@@ -1622,7 +1634,7 @@ function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedItem, liveItem, activeSlideIndex]);
+  }, [selectedItem, liveItem, activeSlideIndex, isSettingsOpen, isSongImportOpen, showClearConfirm, showOfflineConfirm]);
 
   // Control Actions
     const handleSelectItem = async (item, forceLive = false) => {
@@ -1787,15 +1799,18 @@ function App() {
           slides: selectedSlides
         };
       } else if (selectedItem.images) {
-          const selectedImages = Array.from(selectedIndices).sort((a,b) => a-b).map(idx => selectedItem.images[idx]);
+          const sortedIndices = Array.from(selectedIndices).sort((a,b) => a-b);
+          const selectedImages = sortedIndices.map(idx => selectedItem.images[idx]);
           itemToAdd = {
             ...selectedItem,
             title: selectedItem.title + " (Selected)",
             images: selectedImages,
-            selectedIndices: Array.from(selectedIndices)
+            selectedIndices: sortedIndices
           };
       }
-      delete itemToAdd.rawText;
+      if (selectedItem.type !== 'bible') {
+        delete itemToAdd.rawText;
+      }
       setSelectedIndices(new Set()); // Reset after adding
     }
     setServiceItems([...serviceItems, { ...itemToAdd, id: Date.now().toString() }]);
@@ -1813,40 +1828,80 @@ function App() {
   };
 
   const handleSaveService = async () => {
+    const filename = `presenter-service-${new Date().toISOString().split('T')[0]}.json`;
+    const jsonText = JSON.stringify(serviceItems, null, 2);
     try {
-      const options = {
-        suggestedName: `presenter-service-${new Date().toISOString().split('T')[0]}.json`,
-        types: [{
-          description: 'Presenter Service File',
-          accept: { 'application/json': ['.json'] },
-        }],
-      };
-      const handle = await window.showSaveFilePicker(options);
-      const writable = await handle.createWritable();
-      await writable.write(JSON.stringify(serviceItems, null, 2));
-      await writable.close();
+      if (typeof window.showSaveFilePicker === 'function') {
+        const options = {
+          suggestedName: filename,
+          types: [{
+            description: 'Presenter Service File',
+            accept: { 'application/json': ['.json'] },
+          }],
+        };
+        const handle = await window.showSaveFilePicker(options);
+        const writable = await handle.createWritable();
+        await writable.write(jsonText);
+        await writable.close();
+        return;
+      }
+      // Fallback download for browsers without File System Access Save Picker
+      const blob = new Blob([jsonText], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       if (err.name !== 'AbortError') console.error('Save failed', err);
     }
   };
 
+  const applyLoadedServiceJson = async (content) => {
+    const loadedItems = JSON.parse(content);
+    if (Array.isArray(loadedItems)) {
+      const resolved = await reResolveMedia(loadedItems, libraryHandle);
+      setServiceItems(resolved);
+      setPlayedItems(new Set());
+      setLiveItem(null);
+      setSelectedItem(null);
+      setActiveSlideIndex(0);
+      setLiveSlideIndex(0);
+    } else {
+      alert("Invalid service file format.");
+    }
+  };
+
   const handleLoadService = async () => {
     try {
-      const [handle] = await window.showOpenFilePicker({
-        types: [{
-          description: 'Presenter Service File',
-          accept: { 'application/json': ['.json'] },
-        }],
-      });
-      const file = await handle.getFile();
-      const content = await file.text();
-      const loadedItems = JSON.parse(content);
-      if (Array.isArray(loadedItems)) {
-        const resolved = await reResolveMedia(loadedItems, libraryHandle);
-        setServiceItems(resolved);
-      } else {
-        alert("Invalid service file format.");
+      if (typeof window.showOpenFilePicker === 'function') {
+        const [handle] = await window.showOpenFilePicker({
+          types: [{
+            description: 'Presenter Service File',
+            accept: { 'application/json': ['.json'] },
+          }],
+        });
+        const file = await handle.getFile();
+        await applyLoadedServiceJson(await file.text());
+        return;
       }
+      // Fallback file input when showOpenFilePicker is unavailable
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json,application/json';
+      input.onchange = async (ev) => {
+        const file = ev.target.files?.[0];
+        if (!file) return;
+        try {
+          await applyLoadedServiceJson(await file.text());
+        } catch (err) {
+          console.error('Load failed', err);
+        }
+      };
+      input.click();
     } catch (err) {
       if (err.name !== 'AbortError') console.error('Load failed', err);
     }
@@ -1871,6 +1926,8 @@ function App() {
     const next = [...serviceItems];
     next[idx] = updatedItem;
     setServiceItems(next);
+    if (selectedItem?.id === updatedItem.id) setSelectedItem(updatedItem);
+    if (liveItem?.id === updatedItem.id) setLiveItem(updatedItem);
   };
 
   const selectedMonitorRef = useRef(selectedMonitor);
@@ -2197,6 +2254,7 @@ function App() {
                      onClick={() => {
                        setActiveTab(tab);
                        setSelectedItem(null);
+                       setEditingSong(null);
                        setActiveSlideIndex(0);
                      }}
                      className={`px-3.5 xl:px-5 py-3 text-xs font-bold uppercase tracking-wider rounded-t-xl transition-colors duration-150 border-b-2 flex items-center h-full cursor-pointer whitespace-nowrap ${
@@ -2244,7 +2302,10 @@ function App() {
                  onSelectItem={handleSelectItem}
                  onDeleteItem={handleDeleteItem}
                  onAddToService={handleAddToService}
-                 onNewSong={() => handleSelectItem({ type: 'new_song' })}
+                 onNewSong={() => {
+                   setEditingSong(null);
+                   handleSelectItem({ type: 'new_song' });
+                 }}
                  onOpenSongImport={() => {
                    setPendingImportFiles(null);
                    setIsSongImportOpen(true);
@@ -2342,6 +2403,7 @@ function App() {
                     }}
                     item={selectedItem}
                     isServiceItem={serviceItems.some(si => si.id === selectedItem?.id)}
+                    showAddedFeedback={showAddedFeedback}
                     onAddSelectedToService={handleAddToService}
                     onRemoveSelectedFromService={() => {
                       if (selectedIndices.size === 0) return;
@@ -2351,9 +2413,14 @@ function App() {
                       if (remainingImages.length === 0) {
                         handleDeleteItem(selectedItem.id);
                       } else {
+                        const existingIndices = Array.isArray(selectedItem.selectedIndices)
+                          ? selectedItem.selectedIndices
+                          : currentImages.map((_, idx) => idx);
+                        const remainingIndices = existingIndices.filter((_, idx) => !selectedIndices.has(idx));
                         const updatedItem = {
                           ...selectedItem,
                           images: remainingImages,
+                          selectedIndices: remainingIndices,
                           slides: selectedItem.slides ? selectedItem.slides.filter((_, idx) => !selectedIndices.has(idx)) : undefined
                         };
                         setServiceItems(serviceItems.map(si => si.id === selectedItem.id ? updatedItem : si));
@@ -2668,6 +2735,10 @@ function App() {
                  setServiceItems([]);
                  setLiveItem(null);
                  setSelectedItem(null);
+                 setPlayedItems(new Set());
+                 setSelectedIndices(new Set());
+                 setActiveSlideIndex(0);
+                 setLiveSlideIndex(0);
                  setShowClearConfirm(false);
               }}
              onCancel={() => setShowClearConfirm(false)}

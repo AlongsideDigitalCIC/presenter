@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   MonitorPlay, MonitorX, Plus, Minus, Play, Pause, RotateCcw, 
   Volume2, VolumeX, Repeat, Repeat1, SkipBack, SkipForward, ArrowRight,
@@ -934,9 +935,10 @@ export default function LiveControl({
       </div>
 
       {/* 5. Spacious Announcement Modal */}
-      {activeOverlayModal === 'announcement' && (
+      {activeOverlayModal === 'announcement' && createPortal(
         <div 
-          className="fixed inset-0 bg-[#1C355E]/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-150"
+          data-modal-open="true"
+          className="fixed inset-0 bg-[#1C355E]/40 backdrop-blur-sm z-[90] flex items-center justify-center p-4 animate-in fade-in duration-150"
           onClick={() => setActiveOverlayModal(null)}
         >
           <div 
@@ -1121,13 +1123,15 @@ export default function LiveControl({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* 6. Spacious Countdown Modal */}
-      {activeOverlayModal === 'countdown' && (
+      {activeOverlayModal === 'countdown' && createPortal(
         <div 
-          className="fixed inset-0 bg-[#1C355E]/40 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-150"
+          data-modal-open="true"
+          className="fixed inset-0 bg-[#1C355E]/40 backdrop-blur-sm z-[90] flex items-center justify-center p-4 animate-in fade-in duration-150"
           onClick={() => setActiveOverlayModal(null)}
         >
           <div 
@@ -1142,7 +1146,7 @@ export default function LiveControl({
                 </div>
                 <div>
                   <h3 className="text-base font-extrabold text-[#1C355E]">Pre-Service Countdown Timer</h3>
-                  <p className="text-xs text-[#526075]">Synchronized countdown using your configured timer styling & backdrop</p>
+                  <p className="text-xs text-[#526075]">Synchronised countdown using your configured timer styling & backdrop</p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -1374,7 +1378,8 @@ export default function LiveControl({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

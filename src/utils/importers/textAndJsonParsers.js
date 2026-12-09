@@ -501,6 +501,7 @@ export function parseChordProSong(rawText, filename = 'Song.cho', options = { st
   const sections = [];
   let currentSection = null;
   let inTabOrGrid = false;
+  let inFooter = false;
   let chorusCounter = 0;
   let verseCounter = 0;
   let bridgeCounter = 0;
@@ -550,7 +551,9 @@ export function parseChordProSong(rawText, filename = 'Song.cho', options = { st
       } else if (cmd === 'ccli') {
         ccli = arg;
       } else if (cmd === 'copyright' || cmd === 'footer') {
-        if (arg && !copyright) copyright = arg;
+        if (arg && !copyright && cmd === 'copyright') {
+          copyright = /^\d{4}\b/.test(arg) ? `© ${arg}` : arg;
+        }
       } else if (cmd === 'flow' || cmd === 'order') {
         rawFlow = arg;
       } else if (cmd === 'start_of_tab' || cmd === 'sot' || cmd === 'start_of_grid' || cmd === 'sog') {
@@ -581,17 +584,29 @@ export function parseChordProSong(rawText, filename = 'Song.cho', options = { st
 
     if (inTabOrGrid) continue;
 
-    // SongSelect / WorshipTools footer boilerplate check
+    // SongSelect / WorshipTools footer boilerplate check (handles multi-line wrapped copyright, reproduction notes, US/UK licence lines)
     if (/^CCLI\s+Song\s*#\s*(\d+)/i.test(trimmed)) {
       const m = trimmed.match(/^CCLI\s+Song\s*#\s*(\d+)/i);
       if (m && !ccli) ccli = m[1];
+      inFooter = true;
       continue;
     }
-    if (/^CCLI\s+Licen[sc]e\s*#/i.test(trimmed) || /^For use solely with the SongSelect/i.test(trimmed)) {
+    if (
+      /^CCLI\s+Licen[sc]e\b/i.test(trimmed) ||
+      /^For use solely with the SongSelect/i.test(trimmed) ||
+      /^Note:\s*Reproduction of this sheet music/i.test(trimmed)
+    ) {
+      inFooter = true;
       continue;
     }
-    if (/^©\s*\d{4}/.test(trimmed) && !copyright) {
-      copyright = trimmed;
+    if (inFooter) {
+      if (/^(?:©|\(c\))\s*\d{4}/i.test(trimmed) && !copyright) {
+        copyright = trimmed;
+      }
+      continue;
+    }
+    if (/^(?:©|\(c\))\s*\d{4}/i.test(trimmed)) {
+      if (!copyright) copyright = trimmed;
       continue;
     }
 
@@ -935,12 +950,33 @@ export function parsePlainOrMarkdownSong(rawInput, filename = 'Song.txt', option
       }
     }
   } else {
-    // Check for SongSelect Lyrics .txt format (Title on line 1 + "CCLI Song # 123456" footer)
+    // Check for SongSelect Lyrics .txt format (Title on line 1 + Authors line + "CCLI Song # 123456" footer)
     const ccliFooterIdx = bodyText.search(/\nCCLI\s+Song\s*#\s*\d+/i);
     if (ccliFooterIdx !== -1) {
       sourceFormat = 'CCLI SongSelect (.txt)';
       const footerPart = bodyText.slice(ccliFooterIdx).trim();
-      bodyText = bodyText.slice(0, ccliFooterIdx).trim();
+      let preFooter = bodyText.slice(0, ccliFooterIdx);
+
+      // In modern CCLI SongSelect .txt exports, the comma-separated Authors line sits immediately above
+      // "CCLI Song #..." separated from the last lyric section by a blank line:
+      //   ...last lyric line\n\nAuthor 1, Author 2\nCCLI Song #7201044
+      const preLines = preFooter.split('\n');
+      const lastLine = preLines[preLines.length - 1]?.trim() || '';
+      const prevLine = preLines.length >= 2 ? preLines[preLines.length - 2]?.trim() : '';
+      if (
+        lastLine &&
+        !prevLine &&
+        lastLine.length < 180 &&
+        !lastLine.startsWith('[') &&
+        !SECTION_LABEL_CHECK.test(lastLine)
+      ) {
+        artist = lastLine.includes('|')
+          ? lastLine.split('|').map(s => s.trim()).filter(Boolean).join(', ')
+          : lastLine;
+        preFooter = preLines.slice(0, -1).join('\n');
+      }
+
+      bodyText = preFooter.trim();
 
       const footerLines = footerPart.split('\n').map(l => l.trim()).filter(Boolean);
       const ccliMatch = footerLines[0]?.match(/CCLI\s+Song\s*#\s*(\d+)/i);
@@ -948,11 +984,17 @@ export function parsePlainOrMarkdownSong(rawInput, filename = 'Song.txt', option
 
       for (let i = 1; i < footerLines.length; i++) {
         const fl = footerLines[i];
-        if (/^For use solely with/i.test(fl) || /^CCLI\s+Licen[sc]e/i.test(fl)) continue;
-        if (/^(?:©|\(c\)|\d{4}\s)/i.test(fl)) {
+        if (
+          /^For use solely with/i.test(fl) ||
+          /^CCLI\s+Licen[sc]e\b/i.test(fl) ||
+          /^Note:\s*Reproduction/i.test(fl)
+        ) continue;
+        if (/^(?:©|\(c\)|\d{4}\s)/i.test(fl) || /^Public Domain$/i.test(fl)) {
           if (!copyright) copyright = fl;
         } else if (!artist) {
-          artist = fl;
+          artist = fl.includes('|')
+            ? fl.split('|').map(s => s.trim()).filter(Boolean).join(', ')
+            : fl;
         }
       }
 

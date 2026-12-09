@@ -77,7 +77,7 @@ export function parseSongMarkdown(rawText, maxLines = 4, customArrangement = nul
     
     const isCcliSong = /(?:CCLI Song #|CCLI #)\s*(\d+)/i.test(line);
     const isCopyright = /^(?:©|\(c\)|Copyright|Public Domain)/i.test(line);
-    const isSongSelect = /(?:For use solely with|SongSelect|All rights reserved|www\.ccli\.com|CCLI License #)/i.test(line);
+    const isSongSelect = /(?:For use solely with|SongSelect|All rights reserved|www\.ccli\.com|CCLI Licen[sc]e|Note:\s*Reproduction of this sheet music)/i.test(line);
     const isAuthorTag = /^(?:Words & Music|Words and Music|Written By|By:)/i.test(line);
 
     if (isCcliSong || isCopyright || isSongSelect || isAuthorTag) {
