@@ -1,6 +1,6 @@
 [package]
 name = "presenter"
-version = "27.1.0"
+version = "27.1.1"
 description = "A Tauri App"
 authors = ["you"]
 license = ""
@@ -32,3 +32,4 @@ futures-util = "0.3.34"
 tokio-stream = "0.1.19"
 futures = "0.3.34"
 tauri-plugin-http = "2"
+getrandom = "0.2"

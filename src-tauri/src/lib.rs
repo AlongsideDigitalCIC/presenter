@@ -20,12 +20,33 @@ type Clients = Arc<Mutex<HashMap<usize, ClientInfo>>>;
 static NEXT_USER_ID: AtomicUsize = AtomicUsize::new(1);
 static MASTER_TOKEN: OnceLock<String> = OnceLock::new();
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn get_or_create_master_token() -> &'static str {
     MASTER_TOKEN.get_or_init(|| {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-        let pid = std::process::id();
-        format!("{:016x}{:08x}{:08x}", now, pid, NEXT_USER_ID.fetch_add(1, Ordering::Relaxed))
+        let mut bytes = [0u8; 32];
+        if getrandom::getrandom(&mut bytes).is_ok() {
+            let mut hex = String::with_capacity(64);
+            for b in bytes {
+                use std::fmt::Write;
+                let _ = write!(&mut hex, "{:02x}", b);
+            }
+            hex
+        } else {
+            use std::time::{SystemTime, UNIX_EPOCH};
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+            let pid = std::process::id();
+            format!("{:016x}{:08x}{:08x}", now, pid, NEXT_USER_ID.fetch_add(1, Ordering::Relaxed))
+        }
     })
 }
 
@@ -34,9 +55,56 @@ fn get_master_token() -> String {
     get_or_create_master_token().to_string()
 }
 
+fn is_safe_presenter_library_path(p: &std::path::Path) -> Result<(), String> {
+    use std::path::Component;
+
+    let mut normal_segments: Vec<String> = Vec::new();
+    for comp in p.components() {
+        match comp {
+            Component::ParentDir => {
+                return Err("Library path must not contain '..' parent traversal segments.".to_string());
+            }
+            Component::Normal(os_str) => {
+                let seg = os_str.to_string_lossy().trim().to_string();
+                if seg.is_empty() {
+                    continue;
+                }
+                let lower = seg.to_lowercase();
+                if lower.starts_with('.') {
+                    return Err("Hidden dot-directories cannot be scoped as a Presenter library.".to_string());
+                }
+                if matches!(
+                    lower.as_str(),
+                    "windows" | "system32" | "syswow64" | "program files" | "program files (x86)" | "etc" | "usr" | "bin" | "sbin"
+                ) {
+                    return Err("System directories cannot be scoped as a Presenter library.".to_string());
+                }
+                normal_segments.push(lower);
+            }
+            _ => {}
+        }
+    }
+
+    if normal_segments.len() < 2 {
+        return Err("Filesystem root or top-level directory cannot be scoped directly.".to_string());
+    }
+
+    let leaf = normal_segments.last().map(|s| s.as_str()).unwrap_or("");
+    if leaf != "presenter" && leaf != "alongside presenter" {
+        return Err("Library folder must be a dedicated 'Presenter' directory.".to_string());
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
 fn allow_library_folder(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    let p = std::path::Path::new(&path);
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Library folder path cannot be empty.".to_string());
+    }
+    let p = std::path::Path::new(trimmed);
+    is_safe_presenter_library_path(p)?;
     app.fs_scope().allow_directory(p, true).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -606,7 +674,9 @@ async fn client_connection(ws: WebSocket, clients: Clients, addr: Option<SocketA
         }
     });
 
-    let is_socket_loopback = addr.map(|a| a.ip().is_loopback()).unwrap_or(false);
+    let peer_key = addr
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|| format!("sock_{}", my_id));
 
     while let Some(result) = client_ws_rcv.next().await {
         let msg = match result {
@@ -617,23 +687,13 @@ async fn client_connection(ws: WebSocket, clients: Clients, addr: Option<SocketA
             }
         };
 
-        let mut is_current_master = {
+        let is_current_master = {
             let map = clients.lock().unwrap();
             map.get(&my_id).map(|info| info.is_master).unwrap_or(false)
         };
 
-        // If connection is directly from loopback (127.0.0.1) on the host machine, allow it to act as master
-        if !is_current_master && is_socket_loopback {
-            let mut map = clients.lock().unwrap();
-            if let Some(info) = map.get_mut(&my_id) {
-                info.is_master = true;
-                is_current_master = true;
-                eprintln!("[WS] Localhost connection authenticated as master: client ID {}", my_id);
-            }
-        }
-
         if msg.is_binary() {
-            // Only the master Presenter instance is allowed to broadcast binary assets (media sync)
+            // Only the authenticated master Presenter instance is allowed to broadcast binary assets (media sync)
             if is_current_master {
                 let map = clients.lock().unwrap();
                 let client_count = map.len().saturating_sub(1);
@@ -650,14 +710,20 @@ async fn client_connection(ws: WebSocket, clients: Clients, addr: Option<SocketA
         }
 
         if let Ok(text) = msg.to_str() {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
-                let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            // Cap unauthenticated / non-master JSON control messages at 64 KB to prevent memory exhaustion
+            if !is_current_master && text.len() > 65_536 {
+                eprintln!("[Security] Dropped oversized frame ({} bytes) from non-master client {}", text.len(), my_id);
+                continue;
+            }
 
-                // 1. Handle Master registration handshake
+            if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(text) {
+                let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+                // 1. Handle Master registration handshake (strict 256-bit CSPRNG token check; no loopback auto-grant)
                 if msg_type == "master_register" {
                     let token = val.get("token").and_then(|v| v.as_str()).unwrap_or("");
-                    let is_local_claim = val.get("local").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let is_valid = (token == get_or_create_master_token()) || (is_local_claim && is_socket_loopback) || is_socket_loopback;
+                    let expected = get_or_create_master_token();
+                    let is_valid = !token.is_empty() && constant_time_eq(token.as_bytes(), expected.as_bytes());
 
                     if is_valid {
                         let mut map = clients.lock().unwrap();
@@ -671,16 +737,34 @@ async fn client_connection(ws: WebSocket, clients: Clients, addr: Option<SocketA
                             let _ = info.sender.send(Message::text(ack.to_string()));
                         }
                     } else {
-                        eprintln!("[WS] Master registration rejected for client ID {}: unauthorized", my_id);
+                        eprintln!("[WS] Master registration rejected for client ID {}: invalid token", my_id);
                     }
                     continue;
                 }
 
-                // 2. Track client ID if present
-                if let Some(cid) = val.get("clientId").and_then(|v| v.as_str()) {
-                    let mut map = clients.lock().unwrap();
-                    if let Some(info) = map.get_mut(&my_id) {
-                        info.client_id = Some(cid.to_string());
+                // 2. Bind clientId once per non-master socket and block cross-socket clientId hijacking
+                if !is_current_master {
+                    if let Some(cid) = val.get("clientId").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                        let mut cid_rejected = false;
+                        {
+                            let mut map = clients.lock().unwrap();
+                            let already_taken = map.iter().any(|(&other_id, other_info)| {
+                                other_id != my_id && other_info.client_id.as_deref() == Some(cid.as_str())
+                            });
+                            if already_taken {
+                                cid_rejected = true;
+                            } else if let Some(info) = map.get_mut(&my_id) {
+                                if info.client_id.is_none() {
+                                    info.client_id = Some(cid.clone());
+                                } else if info.client_id.as_deref() != Some(cid.as_str()) {
+                                    cid_rejected = true;
+                                }
+                            }
+                        }
+                        if cid_rejected {
+                            eprintln!("[Security] Blocked duplicate or mutated clientId '{}' on socket {}", cid, my_id);
+                            continue;
+                        }
                     }
                 }
 
@@ -708,19 +792,22 @@ async fn client_connection(ws: WebSocket, clients: Clients, addr: Option<SocketA
                 }
 
                 // 4. Routing from Non-Master (Remote Viewer / Remote Control)
-                // Restrict allowed message types to prevent presentation takeover / spoofing
-                match msg_type {
+                // Stamp unforgeable server-side socket & IP metadata so PIN lockouts and auth sessions cannot be spoofed
+                match msg_type.as_str() {
                     "request_state" | "auth_verify" | "remote_command" | "client_register" => {
-                        // Route only to master(s), do not broadcast to other peers
+                        if let Some(obj) = val.as_object_mut() {
+                            obj.insert("_peerKey".to_string(), serde_json::Value::String(peer_key.clone()));
+                            obj.insert("_socketId".to_string(), serde_json::Value::Number(serde_json::Number::from(my_id)));
+                        }
+                        let stamped_msg = Message::text(val.to_string());
                         let map = clients.lock().unwrap();
                         for (&id, info) in map.iter() {
                             if id != my_id && info.is_master {
-                                let _ = info.sender.send(msg.clone());
+                                let _ = info.sender.send(stamped_msg.clone());
                             }
                         }
                     }
                     _ => {
-                        // Drop unauthorized state / sync messages from unauthenticated sockets
                         eprintln!("[Security] Blocked unauthorized message type '{}' from non-master client", msg_type);
                     }
                 }
@@ -804,7 +891,24 @@ pub fn run() {
             let clients: Clients = Arc::new(Mutex::new(HashMap::new()));
             let clients_filter = warp::any().map(move || clients.clone());
             
+            let ws_origin_check = warp::header::optional::<String>("origin").and_then(|origin: Option<String>| async move {
+                if let Some(orig) = origin {
+                    let lower = orig.trim().to_lowercase();
+                    let allowed = lower == "tauri://localhost"
+                        || lower == "http://tauri.localhost"
+                        || lower == "https://tauri.localhost"
+                        || lower.ends_with(":5178")
+                        || lower.ends_with(":5173");
+                    if !allowed {
+                        eprintln!("[Security] Rejected cross-site WebSocket connection from Origin: {}", orig);
+                        return Err(warp::reject::not_found());
+                    }
+                }
+                Ok(())
+            }).untuple_one();
+
             let ws_route = warp::ws()
+                .and(ws_origin_check)
                 .and(warp::addr::remote())
                 .and(clients_filter)
                 .map(|ws: warp::ws::Ws, addr: Option<SocketAddr>, clients| {

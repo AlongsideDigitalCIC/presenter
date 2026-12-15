@@ -827,10 +827,14 @@ function App() {
                const currentPin = (remotePasswordRef.current || '').trim();
                const isPinSet = currentPin.length > 0;
 
+               const sessionBindingKey = (cid, sockId) =>
+                   sockId !== undefined && sockId !== null ? `${sockId}:${cid}` : cid;
+
                if (data.type === 'request_state') {
                    const clientId = data.clientId;
+                   const authKey = clientId ? sessionBindingKey(clientId, data._socketId) : null;
                    const isLiveViewer = data.role === 'live_viewer';
-                   const isAuthed = isLiveViewer || !isPinSet || (clientId && authenticatedClientsRef.current.has(clientId));
+                   const isAuthed = isLiveViewer || !isPinSet || (authKey && authenticatedClientsRef.current.has(authKey));
 
                    if (isPinSet && !isAuthed) {
                        ws.send(JSON.stringify({
@@ -858,9 +862,12 @@ function App() {
                    setTriggerMediaSync(prev => prev + 1);
                } else if (data.type === 'auth_verify') {
                    const clientId = data.clientId;
+                   const authKey = clientId ? sessionBindingKey(clientId, data._socketId) : null;
+                   // Key brute-force lockout by unforgeable Rust peer IP so rotating clientId cannot bypass lockout
+                   const rateKey = data._peerKey || clientId;
                    const submittedPin = (data.pin || '').trim();
 
-                   const clientLimit = clientId ? (pinRateLimitRef.current.get(clientId) || { attempts: 0, lockedUntil: 0 }) : null;
+                   const clientLimit = rateKey ? (pinRateLimitRef.current.get(rateKey) || { attempts: 0, lockedUntil: 0 }) : null;
                    if (clientLimit && clientLimit.lockedUntil > Date.now()) {
                        const remainingMins = Math.ceil((clientLimit.lockedUntil - Date.now()) / 60000);
                        ws.send(JSON.stringify({
@@ -874,9 +881,11 @@ function App() {
                    }
 
                    if (!isPinSet || submittedPin === currentPin) {
-                       if (clientId) {
-                           authenticatedClientsRef.current.add(clientId);
-                           pinRateLimitRef.current.delete(clientId);
+                       if (authKey) {
+                           authenticatedClientsRef.current.add(authKey);
+                       }
+                       if (rateKey) {
+                           pinRateLimitRef.current.delete(rateKey);
                        }
                        ws.send(JSON.stringify({
                            type: 'auth_status',
@@ -894,10 +903,10 @@ function App() {
                            setTriggerMediaSync(prev => prev + 1);
                        }
                    } else {
-                       if (clientId) {
+                       if (rateKey) {
                            const attempts = (clientLimit?.attempts || 0) + 1;
                            const lockedUntil = attempts >= 5 ? Date.now() + 5 * 60 * 1000 : 0;
-                           pinRateLimitRef.current.set(clientId, { attempts, lockedUntil });
+                           pinRateLimitRef.current.set(rateKey, { attempts, lockedUntil });
                        }
                        ws.send(JSON.stringify({
                            type: 'auth_status',
@@ -909,7 +918,8 @@ function App() {
                    }
                } else if (data.type === 'remote_command') {
                    if (isPinSet) {
-                       const isAuthed = data.clientId && authenticatedClientsRef.current.has(data.clientId);
+                       const authKey = data.clientId ? sessionBindingKey(data.clientId, data._socketId) : null;
+                       const isAuthed = authKey && authenticatedClientsRef.current.has(authKey);
                        if (!isAuthed) {
                            console.warn("Unauthorized remote command blocked:", data.command);
                            if (data.clientId) {

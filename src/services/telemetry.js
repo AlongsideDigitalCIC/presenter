@@ -1,32 +1,36 @@
 import { version as APP_VERSION } from '../../package.json';
 
 const TELEMETRY_ENDPOINT = 'https://admincentre.alongsidedigital.co.uk/api/ping';
-const OPT_OUT_KEY = 'presenter_telemetry_opt_out';
+const OPT_IN_KEY = 'presenter_telemetry_opt_in';
+const LEGACY_OPT_OUT_KEY = 'presenter_telemetry_opt_out';
 const USER_ID_KEY = 'presenter_anonymous_user_id';
 const LAST_PING_KEY = 'presenter_last_telemetry_ping';
 
 /**
- * Returns whether anonymous telemetry is enabled (default: true).
+ * Returns whether anonymous telemetry is enabled (default: false — UK PECR opt-in).
  */
 export function isTelemetryEnabled() {
   try {
-    return localStorage.getItem(OPT_OUT_KEY) !== 'true';
+    if (localStorage.getItem(LEGACY_OPT_OUT_KEY) === 'true') return false;
+    return localStorage.getItem(OPT_IN_KEY) === 'true';
   } catch {
     return false;
   }
 }
 
 /**
- * Sets user preference for telemetry.
+ * Sets user preference for telemetry (strictly opt-in; clears stored identifier when disabled).
  */
 export function setTelemetryEnabled(enabled) {
   try {
+    localStorage.removeItem(LEGACY_OPT_OUT_KEY);
     if (enabled) {
-      localStorage.removeItem(OPT_OUT_KEY);
-      // Immediately trigger a ping when re-enabled
+      localStorage.setItem(OPT_IN_KEY, 'true');
       sendTelemetryPing(true);
     } else {
-      localStorage.setItem(OPT_OUT_KEY, 'true');
+      localStorage.removeItem(OPT_IN_KEY);
+      localStorage.removeItem(USER_ID_KEY);
+      localStorage.removeItem(LAST_PING_KEY);
     }
   } catch {
     // Ignore storage errors

@@ -206,11 +206,23 @@ async function flattenInputsAndUnpackZips(rawInputs, warnings, depth = 0) {
 
     if (shouldUnpackZip) {
       try {
+        const MAX_ARCHIVE_ENTRIES = 3000;
+        const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 150 * 1024 * 1024;
         const zip = await JSZip.loadAsync(bytes);
         const nestedItems = [];
+        let cumulativeBytes = 0;
         for (const [entryPath, zipObj] of Object.entries(zip.files)) {
           if (zipObj.dir || isIgnorablePath(entryPath)) continue;
+          if (nestedItems.length >= MAX_ARCHIVE_ENTRIES) {
+            warnings.push(`Archive "${getBasename(relPath)}" exceeded ${MAX_ARCHIVE_ENTRIES} entries; remaining files skipped.`);
+            break;
+          }
           const entryBytes = await zipObj.async('uint8array');
+          cumulativeBytes += entryBytes.byteLength;
+          if (cumulativeBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+            warnings.push(`Archive "${getBasename(relPath)}" exceeded 150 MB uncompressed limit; remaining files skipped.`);
+            break;
+          }
           nestedItems.push({
             name: getBasename(entryPath),
             path: `${relPath}/${entryPath}`,
