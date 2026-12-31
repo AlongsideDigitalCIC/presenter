@@ -11,7 +11,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@fontsource/crimson-pro": "^5.3.0",
+    "@fontsource/crimson-pro": "^6.0.1",
     "@fontsource/eb-garamond": "^5.3.0",
     "@fontsource/inter": "^5.3.0",
     "@fontsource/lato": "^5.3.0",
