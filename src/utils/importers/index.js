@@ -217,6 +217,12 @@ async function flattenInputsAndUnpackZips(rawInputs, warnings, depth = 0) {
             warnings.push(`Archive "${getBasename(relPath)}" exceeded ${MAX_ARCHIVE_ENTRIES} entries; remaining files skipped.`);
             break;
           }
+          // Pre-check declared uncompressed size before decompressing into renderer memory
+          const declaredSize = Number(zipObj?._data?.uncompressedSize || 0);
+          if (declaredSize > 50 * 1024 * 1024 || cumulativeBytes + declaredSize > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+            warnings.push(`Archive "${getBasename(relPath)}" exceeded 150 MB uncompressed limit; remaining files skipped.`);
+            break;
+          }
           const entryBytes = await zipObj.async('uint8array');
           cumulativeBytes += entryBytes.byteLength;
           if (cumulativeBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {

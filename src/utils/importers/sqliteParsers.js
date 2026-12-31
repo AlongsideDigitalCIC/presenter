@@ -337,10 +337,19 @@ export async function parseEasyWorshipDatabasePair(songsDbBytes, songWordsDbByte
 
   try {
     const wordCols = getTableColumns(dbWords, 'word');
-    const idCol = wordCols.includes('song_id') ? 'song_id' : 'rowid';
-    const wordsCol = wordCols.includes('words') ? 'words' : wordCols.find(c => /word|text|lyric/i.test(c)) || 'words';
+    const rawIdCol = wordCols.includes('song_id') ? 'song_id' : 'rowid';
+    const rawWordsCol = wordCols.includes('words') ? 'words' : wordCols.find(c => /word|text|lyric/i.test(c)) || 'words';
 
-    const wordRows = queryRowsAsObjects(dbWords, `SELECT ${idCol} AS song_id, ${wordsCol} AS words FROM word`);
+    const quoteSqlIdent = (col) => {
+      if (typeof col !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(col)) {
+        throw new Error(`Unsafe SQLite column identifier: ${String(col)}`);
+      }
+      return `"${col}"`;
+    };
+    const safeIdCol = quoteSqlIdent(rawIdCol);
+    const safeWordsCol = quoteSqlIdent(rawWordsCol);
+
+    const wordRows = queryRowsAsObjects(dbWords, `SELECT ${safeIdCol} AS song_id, ${safeWordsCol} AS words FROM word`);
 
     for (const wRow of wordRows) {
       let rawWords = wRow.words;

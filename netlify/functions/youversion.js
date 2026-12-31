@@ -7,6 +7,8 @@ const ALLOWED_ORIGINS = new Set([
   'https://tauri.localhost',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://localhost:5178',
+  'http://127.0.0.1:5178',
 ]);
 
 function resolveCorsOrigin(event) {

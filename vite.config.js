@@ -76,7 +76,7 @@ const netlifyFunctionProxy = (env) => {
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
+  const env = loadEnv(mode, process.cwd(), ['VITE_', 'YOUVERSION_']);
   const basePath = '/';
   return {
     base: basePath,

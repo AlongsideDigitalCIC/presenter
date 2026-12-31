@@ -9,17 +9,27 @@ export const isTauri = () => {
 };
 
 export const openExternalUrl = async (url) => {
-  if (!url) return;
+  if (typeof url !== 'string' || !url.trim()) return;
+  let safeUrl;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return;
+    }
+    safeUrl = parsed.href;
+  } catch {
+    return;
+  }
   if (isTauri()) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('open_external_url', { url });
+      await invoke('open_external_url', { url: safeUrl });
       return;
     } catch (err) {
       console.error('Failed to open external URL via Tauri:', err);
     }
   }
   if (typeof window !== 'undefined') {
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(safeUrl, '_blank', 'noopener,noreferrer');
   }
 };
