@@ -920,6 +920,8 @@ pub fn run() {
             std::thread::spawn(move || {
                 let rt = tokio::runtime::Runtime::new().unwrap();
                 rt.block_on(async move {
+                    // Local LAN-only Tauri WebSocket server log (no internet/TLS termination)
+                    // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
                     println!("Presenter WebSocket server running on ws://0.0.0.0:5179/");
                     warp::serve(ws_route).run(([0, 0, 0, 0], 5179)).await;
                 });

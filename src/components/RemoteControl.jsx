@@ -55,6 +55,8 @@ export default function RemoteControl({ roomId }) {
     if (!roomId) return;
 
     const host = window.location.hostname;
+    // Intentional local church LAN WebSocket connection to embedded Tauri server on port 5179
+    // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
     const ws = new WebSocket(`ws://${host}:5179`);
     connRef.current = ws;
     

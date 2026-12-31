@@ -104,6 +104,8 @@ const LiveViewer = () => {
     let reconnectTimeout;
     
     const connect = () => {
+        // Intentional local church LAN WebSocket connection to embedded Tauri server on port 5179
+        // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
         const ws = new WebSocket(`ws://${window.location.hostname}:5179`);
         ws.binaryType = 'arraybuffer';
         wsRef.current = ws;
