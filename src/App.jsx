@@ -6,6 +6,7 @@ import { clearStoredDirectoryHandle } from './utils/fileSystem';
 import { TauriDirectoryHandle } from './utils/TauriFileSystem';
 import Sidebar from './components/Sidebar'
 import SettingsView from './components/SettingsView'
+import UpdateBanner from './components/UpdateBanner'
 import PreviewEditor from './components/PreviewEditor'
 import LiveControl from './components/LiveControl'
 import DragDropZone from './components/DragDropZone'
@@ -2764,6 +2765,8 @@ function App() {
              onCancel={() => setShowOfflineConfirm(false)}
              confirmText="End Broadcast"
           />
+
+          <UpdateBanner />
       </div>
     </DragDropZone>
   )

@@ -121,6 +121,8 @@
       "allow": [
         { "url": "https://api.youversion.com/*" }
       ]
-    }
+    },
+    "updater:default",
+    "process:allow-restart"
   ]
 }

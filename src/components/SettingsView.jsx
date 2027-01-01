@@ -8,6 +8,7 @@ import {
 import { useState, useEffect, useRef } from 'react';
 import { getSongHistory, exportHistoryCSV } from '../services/historyService';
 import { isTelemetryEnabled, setTelemetryEnabled } from '../services/telemetry';
+import { checkForSignedUpdate, downloadInstallAndRelaunch } from '../services/updaterService';
 import { isTauri } from '../utils/env';
 import { AnnouncementOverlay, CountdownOverlay, SlideTransitionContainer, AutoFitLyrics, AutoFitLiturgy } from './OutputScreen';
 import { getFontFamilyCss } from '../utils/fonts';
@@ -171,6 +172,46 @@ export default function SettingsView({
   const [activeSettingsTab, setActiveSettingsTab] = useState('display');
   const [bgCategory, setBgCategory] = useState('song'); // 'song' | 'bible' | 'liturgy'
   const [telemetryOptIn, setTelemetryOptIn] = useState(isTelemetryEnabled());
+  const [updateCheckState, setUpdateCheckState] = useState({ status: 'idle', message: '', update: null, version: null, progress: null });
+
+  const handleManualUpdateCheck = async () => {
+    setUpdateCheckState({ status: 'checking', message: 'Checking for signed updates...', update: null, version: null, progress: null });
+    const res = await checkForSignedUpdate();
+    if (!res.supported) {
+      setUpdateCheckState({ status: 'uptodate', message: 'Web version updates automatically on reload.', update: null, version: null, progress: null });
+      return;
+    }
+    if (res.error) {
+      setUpdateCheckState({ status: 'error', message: res.error, update: null, version: null, progress: null });
+      return;
+    }
+    if (res.available && res.update) {
+      setUpdateCheckState({ status: 'available', message: `Presenter v${res.version} is ready to install.`, update: res.update, version: res.version, progress: null });
+    } else {
+      setUpdateCheckState({ status: 'uptodate', message: 'You are running the latest version of Presenter.', update: null, version: null, progress: null });
+    }
+  };
+
+  const handleManualUpdateInstall = async () => {
+    if (!updateCheckState.update) return;
+    setUpdateCheckState(prev => ({ ...prev, status: 'installing', progress: 0, message: 'Downloading & verifying signed update...' }));
+    try {
+      await downloadInstallAndRelaunch(updateCheckState.update, ({ phase, percent }) => {
+        setUpdateCheckState(prev => ({
+          ...prev,
+          status: 'installing',
+          progress: typeof percent === 'number' ? percent : prev.progress,
+          message: phase === 'installing' ? 'Installing update & restarting...' : `Downloading signed update${typeof percent === 'number' ? ` (${percent}%)` : ''}...`
+        }));
+      });
+    } catch (err) {
+      setUpdateCheckState(prev => ({
+        ...prev,
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Update failed. Please try again.'
+      }));
+    }
+  };
 
   const handleToggleTelemetry = (enabled) => {
     setTelemetryOptIn(enabled);
@@ -1744,6 +1785,64 @@ export default function SettingsView({
                         }`}
                       />
                     </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Software Updates Card */}
+              <div className="bg-white border border-[#E4E1DA] rounded-2xl p-6 flex flex-col gap-4 shadow-sm lg:col-span-2">
+                <div className="text-xs font-bold text-[#3D7B8C] uppercase tracking-widest flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck size={16} /> Software Updates
+                  </div>
+                  <span className="text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    Signed &amp; Verified
+                  </span>
+                </div>
+
+                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                  <div className="max-w-2xl">
+                    <h4 className="text-sm font-bold text-[#1C355E]">Automatic Update Notifications</h4>
+                    <p className="text-xs text-[#526075] mt-1 leading-relaxed">
+                      Presenter automatically checks for cryptographically signed releases on startup and notifies you when a new version is ready. Updates never interrupt a live service and only install when you click Update &amp; Restart.
+                    </p>
+                    {updateCheckState.message && (
+                      <p className={`text-xs font-semibold mt-2 ${
+                        updateCheckState.status === 'error'
+                          ? 'text-rose-700'
+                          : updateCheckState.status === 'available'
+                          ? 'text-[#7A502A]'
+                          : 'text-emerald-700'
+                      }`}>
+                        {updateCheckState.message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {updateCheckState.status === 'available' ? (
+                      <button
+                        type="button"
+                        onClick={handleManualUpdateInstall}
+                        className="px-4 py-2 rounded-xl text-xs font-bold bg-[#7A502A] hover:bg-[#653F1E] text-white shadow-sm transition-colors flex items-center gap-2"
+                      >
+                        <Download size={14} /> Update &amp; Restart
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={updateCheckState.status === 'checking' || updateCheckState.status === 'installing'}
+                        onClick={handleManualUpdateCheck}
+                        className="px-4 py-2 rounded-xl text-xs font-bold bg-[#1C355E] hover:bg-[#152847] disabled:opacity-60 text-white shadow-sm transition-colors flex items-center gap-2"
+                      >
+                        <RefreshCw size={14} className={updateCheckState.status === 'checking' || updateCheckState.status === 'installing' ? 'animate-spin' : ''} />
+                        {updateCheckState.status === 'checking'
+                          ? 'Checking...'
+                          : updateCheckState.status === 'installing'
+                          ? 'Installing...'
+                          : 'Check for Updates'}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
